@@ -1,0 +1,96 @@
+version: '3.8'
+
+services:
+  # FastAPI backend service
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./configs:/app/configs
+      - ./reports:/app/reports
+    environment:
+      - PYTHONPATH=/app
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+    command: uvicorn cinescaler.api.main:app --host 0.0.0.0 --port 8000 --reload
+    depends_on:
+      - mlflow
+    networks:
+      - cinescaler-net
+
+  # Streamlit UI service
+  ui:
+    build: .
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./configs:/app/configs
+      - ./reports:/app/reports
+    environment:
+      - PYTHONPATH=/app
+      - API_BASE_URL=http://api:8000
+    command: streamlit run cinescaler/ui/streamlit_app.py --server.port 8501 --server.address 0.0.0.0
+    depends_on:
+      - api
+    networks:
+      - cinescaler-net
+
+  # MLflow tracking server
+  mlflow:
+    image: python:3.9-slim
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./mlruns:/mlflow/mlruns
+    environment:
+      - MLFLOW_BACKEND_STORE_URI=/mlflow/mlruns
+    command: >
+      bash -c "
+        pip install mlflow &&
+        mlflow server 
+        --host 0.0.0.0 
+        --port 5000 
+        --backend-store-uri file:///mlflow/mlruns
+        --default-artifact-root file:///mlflow/mlruns
+      "
+    networks:
+      - cinescaler-net
+
+  # Redis for caching (optional)
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    networks:
+      - cinescaler-net
+
+  # Pipeline worker (for background processing)
+  worker:
+    build: .
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./configs:/app/configs
+      - ./reports:/app/reports
+      - ./scripts:/app/scripts
+    environment:
+      - PYTHONPATH=/app
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+    command: python -m cinescaler.workers.pipeline_worker
+    depends_on:
+      - mlflow
+      - redis
+    networks:
+      - cinescaler-net
+
+networks:
+  cinescaler-net:
+    driver: bridge
+
+volumes:
+  mlflow-data:
+  redis-data:
